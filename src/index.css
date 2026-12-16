@@ -1,0 +1,102 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #060d18;
+    color: #f1f5f9;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+@keyframes ms-float {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-10px) scale(1.02);
+  }
+}
+
+@keyframes ms-aura-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes ms-sheen {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  45%, 100% {
+    transform: translateX(220%) skewX(-22deg);
+  }
+}
+
+@keyframes ms-orbit-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ms-ticker-scroll {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-ms-float {
+  animation: ms-float 4.2s ease-in-out infinite;
+}
+
+.animate-ms-aura {
+  animation: ms-aura-pulse 3.4s ease-in-out infinite;
+}
+
+.animate-ms-sheen {
+  animation: ms-sheen 4.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-ms-orbit {
+  animation: ms-orbit-spin 18s linear infinite;
+}
+
+.animate-ms-ticker {
+  display: flex;
+  width: max-content;
+  animation: ms-ticker-scroll 34s linear infinite;
+}
+
+.animate-ms-ticker:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-ms-float,
+  .animate-ms-aura,
+  .animate-ms-sheen,
+  .animate-ms-orbit,
+  .animate-ms-ticker {
+    animation: none !important;
+  }
+}
