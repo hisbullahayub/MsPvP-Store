@@ -1,8 +1,6 @@
 {
-  "name": "MSPVP Store — Official Minecraft PvP Network Store",
-  "description": "Official webstore for mspvp.net (Java 1.8 x 26.3) — Network Ranks, Competitive PvP Leaderboards, and Community Hub.",
+  "name": "MS PvP Store",
+  "description": "Official rank and gift store for the MS PvP Minecraft server.",
   "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

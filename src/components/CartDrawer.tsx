@@ -1,452 +1,505 @@
-import { useState } from 'react';
+import { useState, useEffect } from "react";
+import { X, Plus, Minus, Trash2, Gift, ArrowRight, Copy, Check, ExternalLink, ShieldCheck } from "lucide-react";
+import { MinecraftAvatar } from "./MinecraftAvatar";
 import {
-  CheckCircle2,
-  CreditCard,
-  Minus,
-  Plus,
-  ShoppingBag,
-  Tag,
-  Trash2,
-  X,
-} from 'lucide-react';
-import {
-  COUPON_CODES,
-  CartItem,
-  CurrencyCode,
-  OrderRecord,
-  SERVER_IP,
-  SupporterEntry,
-  formatPrice,
-} from '../data/storeData';
-import { PlayerAvatar } from './PlayerAvatar';
+  apiUrl,
+  CURRENCIES,
+  formatAmount,
+  getUnitPrice,
+  RANK_PACKAGES,
+  STORE_CONFIG,
+  type CartItem,
+  type CurrencyCode,
+  type LocalOrder,
+} from "../data/store";
 
 interface CartDrawerProps {
   open: boolean;
   onClose: () => void;
-  items: CartItem[];
+  cart: CartItem[];
   currency: CurrencyCode;
-  playerIgn: string;
-  onSetPlayerIgn: (ign: string) => void;
-  onUpdateQty: (
-    pkgId: string,
-    giftTo: string | undefined,
-    upgradedFrom: string | undefined,
-    delta: number
-  ) => void;
-  onRemoveItem: (
-    pkgId: string,
-    giftTo: string | undefined,
-    upgradedFrom: string | undefined
-  ) => void;
+  user: string;
+  token: string;
+  onUpdateQty: (lineId: string, delta: number) => void;
+  onRemoveLine: (lineId: string) => void;
+  onUpdateLineGift: (lineId: string, recipient?: string, giftNote?: string) => void;
+  onOpenLogin: () => void;
+  onOrderCreated: (order: LocalOrder) => void;
   onClearCart: () => void;
-  onOrderComplete: (newPurchases: SupporterEntry[], record: OrderRecord) => void;
+  onToast: (msg: string) => void;
 }
-
-type PaymentMethod = 'Card' | 'PayPal' | 'EasyPaisa / JazzCash' | 'Gift Card';
 
 export function CartDrawer({
   open,
   onClose,
-  items,
+  cart,
   currency,
-  playerIgn,
-  onSetPlayerIgn,
+  user,
+  token,
   onUpdateQty,
-  onRemoveItem,
+  onRemoveLine,
+  onUpdateLineGift,
+  onOpenLogin,
+  onOrderCreated,
   onClearCart,
-  onOrderComplete,
+  onToast,
 }: CartDrawerProps) {
-  const [ignDraft, setIgnDraft] = useState(playerIgn);
-  const [couponInput, setCouponInput] = useState('');
-  const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
-  const [couponError, setCouponError] = useState<string | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Card');
-  const [agreedTerms, setAgreedTerms] = useState(true);
-  const [orderReceipt, setOrderReceipt] = useState<OrderRecord | null>(null);
+  const [view, setView] = useState<"cart" | "checkout" | "receipt">("cart");
+  const [discord, setDiscord] = useState("");
+  const [payment, setPayment] = useState<string>(STORE_CONFIG.paymentMethods[0]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [receipt, setReceipt] = useState<{ id: string; text: string; sentToDiscord: boolean } | null>(null);
+  const [copiedOrder, setCopiedOrder] = useState(false);
+  const [editingGiftId, setEditingGiftId] = useState<string | null>(null);
+  const [giftNameInput, setGiftNameInput] = useState("");
+  const [giftNoteInput, setGiftNoteInput] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    if (view === "receipt" && cart.length > 0) {
+      setView("cart");
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose, view, cart.length]);
 
   if (!open) return null;
 
-  const subtotalUsd = items.reduce(
-    (acc, item) => acc + item.unitPriceUsd * item.quantity,
-    0
-  );
-  const discountPct = appliedCoupon ? COUPON_CODES[appliedCoupon]?.discountPct ?? 0 : 0;
-  const discountUsd = subtotalUsd * (discountPct / 100);
-  const totalUsd = Math.max(0, subtotalUsd - discountUsd);
+  const findPkg = (id: string) => RANK_PACKAGES.find((p) => p.id === id);
 
-  const activeIgn = playerIgn || ignDraft.trim();
+  const subtotal = cart.reduce((sum, item) => {
+    const pkg = findPkg(item.productId);
+    if (!pkg) return sum;
+    return sum + getUnitPrice(pkg, currency) * item.qty;
+  }, 0);
 
-  const applyCodeValue = (rawCode: string) => {
-    const code = rawCode.trim().toUpperCase();
-    if (!code) return;
-    if (COUPON_CODES[code]) {
-      setAppliedCoupon(code);
-      setCouponInput(code);
-      setCouponError(null);
-    } else {
-      setCouponError('Invalid code. Try MSPVP10, BLUE15, or KAZE10.');
+  const formattedTotal = formatAmount(subtotal, currency);
+
+  const handlePlaceOrder = async () => {
+    const cleanDiscord = discord.trim();
+    if (!cleanDiscord) {
+      setError("Drop your Discord username so staff know whose ticket to match.");
+      return;
     }
-  };
-
-  const handleApplyCoupon = (e: React.FormEvent) => {
-    e.preventDefault();
-    applyCodeValue(couponInput);
-  };
-
-  const handleCheckout = () => {
-    if (!activeIgn || items.length === 0 || !agreedTerms) return;
-    if (!playerIgn && ignDraft.trim()) {
-      onSetPlayerIgn(ignDraft.trim());
+    if (!token || !user) {
+      onOpenLogin();
+      onToast("Sign in with your Minecraft name first");
+      return;
     }
-    const orderNum = `MS-${Math.floor(100000 + Math.random() * 900000)}`;
-    const totalFormatted = formatPrice(totalUsd, currency);
-    const itemsSummary = items
-      .map((i) => `${i.quantity}x ${i.pkg.title}${i.giftTo ? ` (Gift: ${i.giftTo})` : ''}`)
-      .join(', ');
 
-    const record: OrderRecord = {
-      orderId: orderNum,
-      ign: activeIgn,
-      itemsSummary,
-      totalFormatted,
-      method: paymentMethod,
-      createdAt: 'Just now',
+    setBusy(true);
+    setError("");
+
+    const orderId = "MS-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+    const lines = cart.map((item) => {
+      const pkg = findPkg(item.productId);
+      const name = pkg ? pkg.name : item.productId;
+      if (item.recipient) {
+        const fromText = item.anonymous ? "Anonymous" : user;
+        const notePart = item.giftNote ? ` | Note: "${item.giftNote}"` : "";
+        return `${item.qty}x ${name} [GIFT -> ${item.recipient} from ${fromText}${notePart}]`;
+      }
+      return `${item.qty}x ${name}`;
+    });
+
+    const summaryText = [
+      `Order ${orderId}`,
+      `Buyer: ${user} (verified)`,
+      `Discord: ${cleanDiscord}`,
+      `Payment: ${payment}`,
+      `Items: ${lines.join("; ")}`,
+      `Total: ${formattedTotal} (${CURRENCIES[currency].code})`,
+    ].join("\n");
+
+    let sentToDiscord = false;
+    try {
+      const res = await fetch(apiUrl("/api/order"), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ text: summaryText }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        setError("Your sign-in timed out. Sign in again to send your order.");
+        onOpenLogin();
+        setBusy(false);
+        return;
+      }
+      if (!res.ok) {
+        setError(data.error || "Could not submit your order right now.");
+        setBusy(false);
+        return;
+      }
+      sentToDiscord = data.mode === "discord";
+    } catch {
+      // Fallback: still record local receipt so user can copy into Discord manually
+      sentToDiscord = false;
+    }
+
+    const newOrder: LocalOrder = {
+      id: orderId,
+      status: "Waiting for payment",
+      date: new Date().toISOString(),
+      buyer: user,
+      discord: cleanDiscord,
+      payment,
+      total: `${formattedTotal} (${currency})`,
+      items: cart.map((item) => ({
+        name: findPkg(item.productId)?.name || item.productId,
+        qty: item.qty,
+        recipient: item.recipient,
+        giftNote: item.giftNote,
+      })),
     };
 
-    const newTickerEntries: SupporterEntry[] = items.map((item) => ({
-      ign: item.giftTo || activeIgn,
-      rankTitle: item.pkg.title,
-      rankTag: item.pkg.tagPrefix,
-      amountUsd: item.unitPriceUsd * item.quantity,
-      timeAgo: 'just now',
-    }));
-
-    onOrderComplete(newTickerEntries, record);
-    setOrderReceipt(record);
+    onOrderCreated(newOrder);
     onClearCart();
-    setAppliedCoupon(null);
-    setCouponInput('');
+    setReceipt({ id: orderId, text: summaryText, sentToDiscord });
+    setView("receipt");
+    setBusy(false);
   };
 
-  const handleClose = () => {
-    setOrderReceipt(null);
-    onClose();
+  const copyReceipt = async () => {
+    if (!receipt) return;
+    try {
+      await navigator.clipboard.writeText(receipt.text);
+      setCopiedOrder(true);
+      onToast("Order summary copied");
+      setTimeout(() => setCopiedOrder(false), 1800);
+    } catch {
+      onToast("Copy failed—select the text above manually");
+    }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm"
+      className="animate-fade-in fixed inset-0 z-40 flex justify-end bg-slate-950/75"
+      onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="Shopping Cart"
-      onClick={handleClose}
+      aria-label="Shopping cart"
     >
-      <div
-        className="flex h-full w-full max-w-md flex-col bg-[#081324] border-l border-sky-400/20 shadow-2xl"
+      <aside
+        className="flex h-full w-full max-w-md flex-col border-l border-[var(--line)] bg-[var(--surface)] shadow-2xl sm:rounded-l-3xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-sky-400/15 px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <ShoppingBag className="w-5 h-5 text-sky-400" aria-hidden="true" />
-            <h2 className="font-display text-lg font-bold text-white">Your Store Cart</h2>
-          </div>
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-[var(--line)] px-6 py-4">
+          <h2 className="font-display text-xl font-bold">
+            {view === "cart" ? "Your Cart" : view === "checkout" ? "Checkout" : "Order Created"}
+          </h2>
           <button
             type="button"
-            onClick={handleClose}
+            onClick={onClose}
             aria-label="Close cart"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-sky-400/10 hover:text-white cursor-pointer"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--line)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text)]"
           >
-            <X className="w-5 h-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        {orderReceipt ? (
-          <div className="flex flex-1 flex-col items-center justify-center p-6 text-center space-y-4">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-500/20 border border-sky-400/40 text-sky-300">
-              <CheckCircle2 className="w-8 h-8" />
-            </div>
-            <div>
-              <p className="font-mono text-xs font-semibold text-sky-300">
-                Order {orderReceipt.orderId} Confirmed
-              </p>
-              <h3 className="mt-1 font-display text-2xl font-bold text-white">
-                Rank Queued for Delivery
-              </h3>
-              <p className="mt-2 text-sm text-slate-300">
-                Delivering to <span className="font-semibold text-white">{orderReceipt.ign}</span>{' '}
-                on <span className="font-mono text-sky-300">{SERVER_IP}</span>.
-              </p>
-            </div>
-
-            <div className="w-full rounded-xl bg-[#0b182c] border border-sky-400/15 p-4 text-left space-y-2 text-sm">
-              <div className="flex justify-between gap-3">
-                <span className="text-slate-400">Packages</span>
-                <span className="font-medium text-white text-right">{orderReceipt.itemsSummary}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Payment Method</span>
-                <span className="font-medium text-white">{orderReceipt.method}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Total Paid</span>
-                <span className="font-mono font-bold text-sky-300 tabular-nums">
-                  {orderReceipt.totalFormatted}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">In-Game Command</span>
-                <span className="font-mono text-white">/claim</span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleClose}
-              className="w-full rounded-lg bg-sky-500 hover:bg-sky-400 px-5 py-3 text-sm font-semibold text-slate-950 cursor-pointer"
-            >
-              Return to Store
-            </button>
-          </div>
-        ) : items.length === 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#0b182c] border border-sky-400/15 text-slate-400">
-              <ShoppingBag className="w-7 h-7" />
-            </div>
-            <p className="mt-4 font-display text-lg font-semibold text-white">
-              Your cart is empty
-            </p>
-            <p className="mt-1 text-sm text-slate-400 max-w-xs">
-              Choose a lifetime network rank from the store to get started.
-            </p>
-            <button
-              type="button"
-              onClick={handleClose}
-              className="mt-5 rounded-lg bg-sky-500 hover:bg-sky-400 px-5 py-2.5 text-sm font-semibold text-slate-950 cursor-pointer"
-            >
-              Browse Ranks
-            </button>
-          </div>
-        ) : (
-          <>
-            <div className="flex-1 overflow-y-auto p-5 space-y-5">
-              <div className="rounded-xl bg-[#0b182c] border border-sky-400/15 p-3.5">
-                <div className="flex items-center gap-3">
-                  <PlayerAvatar username={activeIgn} size={36} />
-                  <div className="flex-1 min-w-0">
-                    <label
-                      htmlFor="cart-ign-input"
-                      className="block text-xs text-slate-400"
-                    >
-                      Delivering to Minecraft IGN
-                    </label>
-                    {playerIgn ? (
-                      <p className="text-sm font-semibold text-white truncate">
-                        {playerIgn}
-                      </p>
-                    ) : (
-                      <input
-                        id="cart-ign-input"
-                        type="text"
-                        value={ignDraft}
-                        onChange={(e) => setIgnDraft(e.target.value)}
-                        placeholder="Enter username before checkout..."
-                        className="mt-1 w-full rounded-md border border-sky-400/25 bg-[#060d18] px-2.5 py-1.5 text-sm text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
-                      />
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <ul className="space-y-3">
-                {items.map((item) => (
-                  <li
-                    key={`${item.pkg.id}-${item.giftTo ?? 'self'}-${item.upgradedFrom ?? 'base'}`}
-                    className="rounded-xl bg-[#0b182c] border border-sky-400/15 p-3.5"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="font-display text-sm font-bold text-white truncate">
-                          {item.pkg.title}
-                        </p>
-                        <p className="text-xs text-slate-400">
-                          {item.upgradedFrom
-                            ? `Upgrade from ${item.upgradedFrom}`
-                            : item.pkg.duration}
-                          {item.giftTo ? ` · Gift for ${item.giftTo}` : ''}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onRemoveItem(item.pkg.id, item.giftTo, item.upgradedFrom)
-                        }
-                        aria-label={`Remove ${item.pkg.title}`}
-                        className="text-slate-500 hover:text-rose-400 p-1 cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    <div className="mt-3 flex items-center justify-between">
-                      <div className="flex items-center gap-1 rounded-lg border border-sky-400/20 bg-[#060d18] p-0.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateQty(item.pkg.id, item.giftTo, item.upgradedFrom, -1)
-                          }
-                          aria-label="Decrease quantity"
-                          className="rounded p-1 text-slate-300 hover:text-white cursor-pointer"
-                        >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <span className="w-7 text-center font-mono text-xs font-semibold text-white tabular-nums">
-                          {item.quantity}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateQty(item.pkg.id, item.giftTo, item.upgradedFrom, 1)
-                          }
-                          aria-label="Increase quantity"
-                          className="rounded p-1 text-slate-300 hover:text-white cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      <span className="font-mono text-sm font-bold text-sky-300 tabular-nums">
-                        {formatPrice(item.unitPriceUsd * item.quantity, currency)}
-                      </span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-
-              {/* Creator / Promo Code Selector */}
-              <form onSubmit={handleApplyCoupon} className="space-y-2">
-                <label htmlFor="coupon-code" className="text-xs font-medium text-slate-300">
-                  Promo or Creator Support Code
-                </label>
-                <div className="flex gap-2">
-                  <div className="relative flex-1">
-                    <Tag
-                      className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="coupon-code"
-                      type="text"
-                      value={couponInput}
-                      onChange={(e) => setCouponInput(e.target.value)}
-                      placeholder="Enter code..."
-                      className="w-full rounded-lg border border-sky-400/20 bg-[#060d18] pl-8 pr-3 py-2 text-xs font-mono text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="rounded-lg border border-sky-400/30 bg-[#0b182c] hover:border-sky-400/60 px-3.5 py-2 text-xs font-semibold text-sky-300 cursor-pointer"
-                  >
-                    Apply
-                  </button>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <span className="text-slate-400">Quick codes:</span>
-                  {Object.keys(COUPON_CODES).map((code) => (
-                    <button
-                      key={code}
-                      type="button"
-                      onClick={() => applyCodeValue(code)}
-                      className="font-mono text-sky-300 hover:text-sky-200 underline cursor-pointer"
-                    >
-                      {code}
-                    </button>
-                  ))}
-                </div>
-                {couponError && <p className="text-xs text-rose-400">{couponError}</p>}
-                {appliedCoupon && (
-                  <p className="text-xs text-sky-300">
-                    Applied {appliedCoupon}: {COUPON_CODES[appliedCoupon].label}
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-6">
+          {view === "cart" && (
+            <>
+              {cart.length === 0 ? (
+                <div className="py-16 text-center">
+                  <p className="font-display text-lg font-semibold">Nothing in here yet</p>
+                  <p className="mt-1 text-sm text-[var(--muted)]">
+                    Pick a rank for yourself or send one as a gift to a friend.
                   </p>
-                )}
-              </form>
-
-              <div className="space-y-2">
-                <p className="text-xs font-medium text-slate-300">Payment Gateway</p>
-                <div className="grid grid-cols-2 gap-2">
-                  {(['Card', 'PayPal', 'EasyPaisa / JazzCash', 'Gift Card'] as PaymentMethod[]).map(
-                    (method) => (
-                      <button
-                        key={method}
-                        type="button"
-                        onClick={() => setPaymentMethod(method)}
-                        className={`rounded-lg border px-3 py-2 text-xs font-medium text-left transition-colors cursor-pointer ${
-                          paymentMethod === method
-                            ? 'border-sky-400 bg-sky-500/15 text-sky-200'
-                            : 'border-sky-400/15 bg-[#0b182c] text-slate-300 hover:border-sky-400/35'
-                        }`}
-                      >
-                        {method}
-                      </button>
-                    )
-                  )}
                 </div>
-              </div>
-            </div>
+              ) : (
+                <div className="divide-y divide-[var(--line)]">
+                  {cart.map((item) => {
+                    const pkg = findPkg(item.productId);
+                    if (!pkg) return null;
+                    const unit = formatAmount(getUnitPrice(pkg, currency), currency);
 
-            <div className="border-t border-sky-400/15 bg-[#060d18] p-5 space-y-4">
-              <div className="space-y-1.5 text-sm">
-                <div className="flex justify-between text-slate-400">
-                  <span>Subtotal</span>
-                  <span className="font-mono tabular-nums">
-                    {formatPrice(subtotalUsd, currency)}
-                  </span>
+                    return (
+                      <div key={item.lineId} className="flex items-start justify-between gap-4 py-4 first:pt-0">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: pkg.color }}
+                              aria-hidden="true"
+                            />
+                            <span className="font-display text-base font-bold">{pkg.name} Rank</span>
+                            <span className="font-mono-num text-xs text-[var(--muted)]">{unit}/mo</span>
+                          </div>
+
+                          {editingGiftId === item.lineId ? (
+                            <div className="mt-2 space-y-2 rounded-2xl border border-[var(--line)] bg-[var(--surface-raised)] p-3 text-xs">
+                              <input
+                                type="text"
+                                value={giftNameInput}
+                                onChange={(e) => setGiftNameInput(e.target.value)}
+                                placeholder="Friend's Minecraft username"
+                                maxLength={16}
+                                className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+                              />
+                              <input
+                                type="text"
+                                value={giftNoteInput}
+                                onChange={(e) => setGiftNoteInput(e.target.value)}
+                                placeholder="Optional gift note"
+                                maxLength={120}
+                                className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+                              />
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const clean = giftNameInput.trim();
+                                    if (!/^[A-Za-z0-9_]{3,16}$/.test(clean)) {
+                                      onToast("Enter a valid 3-16 character Minecraft username");
+                                      return;
+                                    }
+                                    onUpdateLineGift(item.lineId, clean, giftNoteInput.trim());
+                                    setEditingGiftId(null);
+                                  }}
+                                  className="rounded-full bg-[var(--accent)] px-3 py-1 font-bold text-[var(--accent-ink)]"
+                                >
+                                  Save gift
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingGiftId(null)}
+                                  className="rounded-full border border-[var(--line)] px-3 py-1 text-[var(--muted)]"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : item.recipient ? (
+                            <div className="flex items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface-raised)] px-2.5 py-1.5 text-xs">
+                              <MinecraftAvatar username={item.recipient} size={24} />
+                              <div className="min-w-0 flex-1">
+                                <p className="flex items-center gap-1 font-semibold text-[var(--accent)]">
+                                  <Gift className="h-3 w-3 shrink-0" />
+                                  <span className="truncate">Gift for {item.recipient}</span>
+                                </p>
+                                {item.giftNote && (
+                                  <p className="truncate text-[var(--muted)]">&ldquo;{item.giftNote}&rdquo;</p>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => onUpdateLineGift(item.lineId, undefined, undefined)}
+                                className="shrink-0 text-[11px] font-medium text-[var(--muted)] hover:text-[var(--text)]"
+                              >
+                                For self
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+                              <span>30-day rank · for you</span>
+                              <span aria-hidden="true">·</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingGiftId(item.lineId);
+                                  setGiftNameInput("");
+                                  setGiftNoteInput("");
+                                }}
+                                className="font-semibold text-[var(--accent)] hover:underline"
+                              >
+                                Make it a gift
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onUpdateQty(item.lineId, -1)}
+                            aria-label="Decrease quantity"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface-raised)] hover:border-[var(--accent)]"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <span className="font-mono-num w-6 text-center text-sm font-semibold">{item.qty}</span>
+                          <button
+                            type="button"
+                            onClick={() => onUpdateQty(item.lineId, 1)}
+                            aria-label="Increase quantity"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface-raised)] hover:border-[var(--accent)]"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onRemoveLine(item.lineId)}
+                            aria-label="Remove item"
+                            className="ml-1 flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:text-rose-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-                {discountUsd > 0 && (
-                  <div className="flex justify-between text-sky-300">
-                    <span>Discount ({appliedCoupon})</span>
-                    <span className="font-mono tabular-nums">
-                      -{formatPrice(discountUsd, currency)}
-                    </span>
+              )}
+            </>
+          )}
+
+          {view === "checkout" && (
+            <div className="space-y-5">
+              <div className="flex items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface-raised)] px-4 py-3">
+                <MinecraftAvatar username={user} size={36} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-500">
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <span>Signed in</span>
                   </div>
-                )}
-                <div className="flex justify-between text-base font-bold text-white pt-1 border-t border-sky-400/10">
-                  <span>Total</span>
-                  <span className="font-mono text-sky-300 tabular-nums">
-                    {formatPrice(totalUsd, currency)}
-                  </span>
+                  <p className="truncate font-display text-base font-bold">{user}</p>
                 </div>
               </div>
 
-              <label className="flex items-start gap-2 text-xs text-slate-400 cursor-pointer">
+              <div className="space-y-1.5">
+                <label htmlFor="checkout-discord" className="block text-sm font-medium text-[var(--text)]">
+                  Your Discord username
+                </label>
                 <input
-                  type="checkbox"
-                  checked={agreedTerms}
-                  onChange={(e) => setAgreedTerms(e.target.checked)}
-                  className="mt-0.5 rounded border-sky-400/30 bg-[#0b182c] text-sky-500 focus:ring-sky-400"
+                  id="checkout-discord"
+                  type="text"
+                  value={discord}
+                  onChange={(e) => {
+                    setDiscord(e.target.value);
+                    setError("");
+                  }}
+                  placeholder="e.g. yourname"
+                  autoComplete="off"
+                  className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface-raised)] px-3.5 py-2.5 text-sm text-[var(--text)] placeholder:text-[var(--muted)]/60 focus:border-[var(--accent)] focus:outline-none"
                 />
-                <span>
-                  I confirm my Minecraft username is accurate and agree to the MSPVP Store
-                  Terms &amp; Refund Policy.
-                </span>
-              </label>
+              </div>
 
-              <button
-                type="button"
-                disabled={!activeIgn || !agreedTerms}
-                onClick={handleCheckout}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-45 disabled:cursor-not-allowed px-5 py-3 text-sm font-semibold text-slate-950 transition-colors cursor-pointer"
-              >
-                <CreditCard className="w-4 h-4" aria-hidden="true" />
-                <span>
-                  {activeIgn
-                    ? `Complete Purchase · ${formatPrice(totalUsd, currency)}`
-                    : 'Enter Username Above to Checkout'}
-                </span>
-              </button>
+              <div className="space-y-1.5">
+                <label htmlFor="checkout-pay" className="block text-sm font-medium text-[var(--text)]">
+                  Payment method
+                </label>
+                <select
+                  id="checkout-pay"
+                  value={payment}
+                  onChange={(e) => setPayment(e.target.value)}
+                  className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface-raised)] px-3.5 py-2.5 text-sm text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+                >
+                  {STORE_CONFIG.paymentMethods.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <p className="text-xs leading-relaxed text-[var(--muted)]">
+                Once you place this order, open a ticket in our Discord with your order ID and payment screenshot. Staff check it and push the rank (or gift) straight to the server.
+              </p>
+
+              {error && <p className="text-sm font-medium text-rose-400">{error}</p>}
             </div>
-          </>
+          )}
+
+          {view === "receipt" && receipt && (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm">
+                <p className="font-bold text-emerald-400">Order {receipt.id} is saved</p>
+                <p className="mt-1 text-xs text-[var(--muted)]">
+                  {receipt.sentToDiscord
+                    ? "We sent the details to our staff Discord. Open a ticket there and drop your payment screenshot with this ID."
+                    : "Copy the order summary below and paste it inside a ticket on our Discord along with your payment screenshot."}
+                </p>
+              </div>
+
+              <pre className="font-mono-num max-h-56 overflow-auto rounded-xl border border-dashed border-[var(--accent)]/60 bg-[var(--surface-raised)] p-3.5 text-xs leading-relaxed whitespace-pre-wrap text-[var(--text)]">
+                {receipt.text}
+              </pre>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        {view === "cart" && cart.length > 0 && (
+          <div className="space-y-3 border-t border-[var(--line)] bg-[var(--surface-raised)] px-6 py-4">
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-[var(--muted)]">Total</span>
+              <span className="font-mono-num text-xl font-extrabold">{formattedTotal}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (!token) {
+                  onOpenLogin();
+                  onToast("Sign in with Minecraft to check out");
+                  return;
+                }
+                setError("");
+                setView("checkout");
+              }}
+              className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-4 py-3 text-sm font-bold text-[var(--accent-ink)] transition-transform duration-150 hover:brightness-110 active:scale-[0.99]"
+            >
+              <span>{token ? "Continue to checkout" : "Sign in to checkout"}</span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
         )}
-      </div>
+
+        {view === "checkout" && (
+          <div className="space-y-2.5 border-t border-[var(--line)] bg-[var(--surface-raised)] px-6 py-4">
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-[var(--muted)]">Total</span>
+              <span className="font-mono-num text-xl font-extrabold">{formattedTotal}</span>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handlePlaceOrder}
+              className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-4 py-3 text-sm font-bold text-[var(--accent-ink)] transition-transform duration-150 hover:brightness-110 active:scale-[0.99] disabled:opacity-60"
+            >
+              <span>{busy ? "Placing order..." : "Place order"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setView("cart")}
+              className="w-full rounded-full border border-[var(--line)] px-4 py-2.5 text-xs font-semibold text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--text)]"
+            >
+              Back to cart
+            </button>
+          </div>
+        )}
+
+        {view === "receipt" && receipt && (
+          <div className="space-y-2.5 border-t border-[var(--line)] bg-[var(--surface-raised)] px-6 py-4">
+            <button
+              type="button"
+              onClick={copyReceipt}
+              className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-4 py-3 text-sm font-bold text-[var(--accent-ink)] transition-transform duration-150 hover:brightness-110"
+            >
+              {copiedOrder ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+              <span>{copiedOrder ? "Copied" : "Copy order message"}</span>
+            </button>
+            <a
+              href={STORE_CONFIG.discordInvite}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex w-full items-center justify-center gap-2 rounded-full bg-[#5865F2] px-4 py-2.5 text-sm font-semibold text-white hover:brightness-110"
+            >
+              <span>Open Discord</span>
+              <ExternalLink className="h-4 w-4" />
+            </a>
+          </div>
+        )}
+      </aside>
     </div>
   );
 }

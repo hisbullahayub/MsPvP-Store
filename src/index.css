@@ -1,102 +1,104 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
-@theme {
-  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+:root {
+  --canvas: #f6f9fc;
+  --surface: #ffffff;
+  --surface-raised: #edf3f9;
+  --line: #d6e2ee;
+  --text: #0b1524;
+  --muted: #4b617a;
+  --accent: #0284c7;
+  --accent-strong: #0369a1;
+  --accent-ink: #ffffff;
+  --glow: rgba(2, 132, 199, 0.14);
 }
 
-@layer base {
-  body {
-    font-family: var(--font-sans);
-    background-color: #060d18;
-    color: #f1f5f9;
-  }
-
-  h1, h2, h3, .font-display {
-    font-family: var(--font-display);
-  }
+:root.dark {
+  --canvas: #070b12;
+  --surface: #0d1522;
+  --surface-raised: #131f33;
+  --line: #1d2d45;
+  --text: #f0f6fc;
+  --muted: #8fa6c2;
+  --accent: #0ea5e9;
+  --accent-strong: #38bdf8;
+  --accent-ink: #04131f;
+  --glow: rgba(14, 165, 233, 0.16);
 }
 
-@keyframes ms-float {
+html {
+  font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+}
+
+body {
+  margin: 0;
+  background-color: var(--canvas);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: "Outfit", system-ui, sans-serif;
+}
+
+.font-mono-num {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Pure GPU translate3d animations (no blur/shadow repaints) */
+@keyframes msFloat {
   0%, 100% {
-    transform: translateY(0px) scale(1);
+    transform: translate3d(0, 0, 0);
   }
   50% {
-    transform: translateY(-10px) scale(1.02);
+    transform: translate3d(0, -7px, 0);
   }
 }
 
-@keyframes ms-aura-pulse {
-  0%, 100% {
-    opacity: 0.45;
-    transform: scale(0.95);
-  }
-  50% {
-    opacity: 0.85;
-    transform: scale(1.08);
-  }
-}
-
-@keyframes ms-sheen {
+@keyframes modalIn {
   0% {
-    transform: translateX(-140%) skewX(-22deg);
-  }
-  45%, 100% {
-    transform: translateX(220%) skewX(-22deg);
-  }
-}
-
-@keyframes ms-orbit-spin {
-  0% {
-    transform: rotate(0deg);
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
   }
   100% {
-    transform: rotate(360deg);
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
-@keyframes ms-ticker-scroll {
+@keyframes fadeIn {
   0% {
-    transform: translateX(0%);
+    opacity: 0;
   }
   100% {
-    transform: translateX(-50%);
+    opacity: 1;
   }
 }
 
 .animate-ms-float {
-  animation: ms-float 4.2s ease-in-out infinite;
+  animation: msFloat 4.6s ease-in-out infinite;
+  will-change: transform;
 }
 
-.animate-ms-aura {
-  animation: ms-aura-pulse 3.4s ease-in-out infinite;
+.animate-modal-in {
+  animation: modalIn 160ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.animate-ms-sheen {
-  animation: ms-sheen 4.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-}
-
-.animate-ms-orbit {
-  animation: ms-orbit-spin 18s linear infinite;
-}
-
-.animate-ms-ticker {
-  display: flex;
-  width: max-content;
-  animation: ms-ticker-scroll 34s linear infinite;
-}
-
-.animate-ms-ticker:hover {
-  animation-play-state: paused;
+.animate-fade-in {
+  animation: fadeIn 140ms ease-out forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-ms-float,
-  .animate-ms-aura,
-  .animate-ms-sheen,
-  .animate-ms-orbit,
-  .animate-ms-ticker {
+  .animate-modal-in,
+  .animate-fade-in {
     animation: none !important;
+  }
+  * {
+    transition-duration: 0.01ms !important;
   }
 }
